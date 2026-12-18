@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Evolution of a Custom Attack Chain</title>
+<meta name="claude:search" content="An interactive dark-themed security research page telling the story of nine attack-chain iterations (3A-3I) tested against Windows Defender and Elastic EDR in a lab, culminating in a DLL sideloading technique that achieved zero operational alerts. Shows step-by-step flow diagrams, a bar chart of alert counts, a rule-category breakdown, scrollable summary cards, and a deep-dive technical explainer on how DLL search-order hijacking eliminates cross-process detection signals, with an English/Portuguese toggle. Resembles a threat-research case study or detection-engineering blog explainer.">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  :root{
+    --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#c9d1d9; --text-dim:#8b949e;
+    --green:#00c853; --red:#ff4444; --amber:#ffab00; --blue:#58a6ff; --purple:#8957e5; --teal:#39c5cf; --gray:#555;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{
+    margin:0; background:var(--bg); color:var(--text); font-family:var(--sans);
+    line-height:1.5;
+  }
+  h1,h2,h3,.mono{font-family:var(--mono);}
+  a{color:var(--blue);}
+  .wrap{max-width:1200px; margin:0 auto; padding:0 24px;}
+
+  /* ---------- lang toggle ---------- */
+  .langbar{
+    position:fixed; top:14px; right:14px; z-index:50;
+    background:var(--card); border:1px solid var(--border); border-radius:999px;
+    display:flex; padding:3px; gap:2px; box-shadow:0 4px 16px rgba(0,0,0,.4);
+  }
+  .langbar button{
+    font-family:var(--mono); font-size:12px; font-weight:700; letter-spacing:.05em;
+    background:transparent; border:none; color:var(--text-dim); padding:6px 14px; border-radius:999px;
+    cursor:pointer; transition:.15s;
+  }
+  .langbar button.active{background:var(--green); color:#04210f;}
+  .langbar button:not(.active):hover{color:var(--text);}
+
+  /* ---------- hero ---------- */
+  header.hero{
+    padding:90px 0 50px; border-bottom:1px solid var(--border);
+    background:
+      radial-gradient(ellipse 80% 60% at 50% -10%, rgba(0,200,83,0.08), transparent),
+      var(--bg);
+  }
+  .eyebrow{color:var(--green); font-family:var(--mono); font-size:12px; letter-spacing:.12em; text-transform:uppercase; margin-bottom:14px;}
+  h1.title{font-size:clamp(28px,4.2vw,46px); line-height:1.15; margin:0 0 16px; color:#fff;}
+  p.subtitle{font-size:clamp(15px,1.8vw,19px); color:var(--text); max-width:760px; margin:0 0 18px;}
+  p.labnote{font-size:13px; color:var(--text-dim); font-family:var(--mono); margin:0;}
+
+  section{padding:56px 0; border-bottom:1px solid var(--border);}
+  section:last-of-type{border-bottom:none;}
+  h2.sectitle{font-size:22px; color:#fff; margin:0 0 6px; display:flex; align-items:center; gap:10px;}
+  h2.sectitle .num{color:var(--green); font-size:14px;}
+  p.secdesc{color:var(--text-dim); max-width:720px; margin:0 0 32px; font-size:14.5px;}
+
+  /* ---------- glossary ---------- */
+  .glossary{display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px;}
+  .gcard{background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px;}
+  .gcard .term{font-family:var(--mono); color:var(--amber); font-size:13px; margin-bottom:6px; font-weight:700;}
+  .gcard p{margin:0; font-size:13.5px; color:var(--text-dim);}
+
+  /* ---------- process chain diagrams ---------- */
+  .chain-scroll{
+    display:flex; gap:22px; overflow-x:auto; padding:6px 4px 20px;
+    scroll-snap-type:x proximity;
+  }
+  .chain-col{
+    scroll-snap-align:start; flex:0 0 220px; min-width:0;
+    background:var(--card); border:1px solid var(--border); border-radius:12px;
+    padding:16px 14px 18px; display:flex; flex-direction:column; align-items:stretch;
+  }
+  .chain-col.pending{border-style:dashed;}
+  .chain-head{text-align:center; margin-bottom:14px;}
+  .chain-head .part{font-family:var(--mono); font-size:13px; font-weight:800; color:#fff;}
+  .chain-head .codename{font-size:11.5px; color:var(--text-dim); margin-top:2px;}
+  .chain-node{
+    border:1px solid var(--border); border-radius:8px; padding:9px 10px; font-size:12px;
+    background:#0d1117; text-align:center; min-height:40px; display:flex; flex-direction:column; justify-content:center;
+  }
+  .chain-node .sub{color:var(--text-dim); font-size:10.5px; margin-top:2px;}
+  .chain-node.tool{border-color:var(--blue); color:#dfefff;}
+  .chain-node.target{border-color:var(--purple); color:#ecdcff;}
+  .chain-arrow{
+    display:flex; align-items:center; justify-content:center; gap:6px;
+    font-size:10.5px; color:var(--text-dim); padding:5px 2px; text-align:center;
+    font-family:var(--mono);
+  }
+  .chain-arrow::before, .chain-arrow::after{content:""; height:14px; width:1px; background:var(--border); display:block; margin:0 auto;}
+  .chain-arrow-wrap{display:flex; flex-direction:column; align-items:center;}
+  .chain-outcome{
+    margin-top:2px; border-radius:8px; padding:10px; text-align:center; font-size:12px; font-weight:700;
+    font-family:var(--mono); letter-spacing:.03em;
+  }
+  .chain-outcome .sub{font-weight:400; font-family:var(--sans); font-size:10.5px; margin-top:4px; letter-spacing:0;}
+  .outcome-BLOCKED, .outcome-CAUGHT, .outcome-CAUGHT_DELAYED, .outcome-CHAIN_BROKEN{
+    background:rgba(255,68,68,.12); border:1px solid var(--red); color:#ffb3b3;
+  }
+  .outcome-PASSED{background:rgba(0,200,83,.12); border:1px solid var(--green); color:#aef0c7;}
+  .outcome-ESTIMATED, .outcome-NOT_TESTED{background:rgba(255,255,255,.04); border:1px dashed var(--gray); color:var(--text-dim);}
+
+  /* ---------- chart + status strip ---------- */
+  .chart-card{background:var(--card); border:1px solid var(--border); border-radius:12px; padding:22px 20px 10px;}
+  .chart-holder{position:relative; height:340px;}
+  .status-strip{display:flex; gap:10px; overflow-x:auto; margin-top:22px; padding-bottom:4px;}
+  .status-chip{
+    flex:0 0 auto; display:flex; align-items:center; gap:7px; font-family:var(--mono); font-size:11.5px;
+    background:#0d1117; border:1px solid var(--border); border-radius:999px; padding:6px 12px;
+  }
+  .dot{width:8px; height:8px; border-radius:50%; flex:0 0 auto;}
+  .dot-red{background:var(--red);} .dot-green{background:var(--green);} .dot-gray{background:var(--gray);}
+
+  /* ---------- category evolution ---------- */
+  .cat-scroll{display:flex; align-items:stretch; gap:6px; overflow-x:auto; padding-bottom:10px;}
+  .cat-col{
+    flex:0 0 240px; background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px;
+  }
+  .cat-col h3{margin:0 0 2px; font-size:14px; color:#fff;}
+  .cat-col .total{font-size:11.5px; color:var(--text-dim); margin-bottom:12px;}
+  .chip-list{display:flex; flex-wrap:wrap; gap:6px;}
+  .chip{
+    font-size:11px; padding:4px 9px; border-radius:999px; border:1px solid var(--border); font-family:var(--mono);
+    display:inline-flex; align-items:center; gap:5px;
+  }
+  .chip .ct{width:7px; height:7px; border-radius:2px; flex:0 0 auto;}
+  .cat-arrow{flex:0 0 70px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-family:var(--mono); font-size:12px; color:var(--text-dim);}
+  .cat-arrow .delta{font-weight:800; margin-top:4px;}
+  .cat-arrow .delta.down{color:var(--green);} .cat-arrow .delta.up{color:var(--red);}
+  .legend{display:flex; flex-wrap:wrap; gap:14px; margin-top:18px; font-size:11.5px; color:var(--text-dim);}
+  .legend span{display:inline-flex; align-items:center; gap:6px;}
+  .legend .ct{width:9px; height:9px; border-radius:2px;}
+
+  /* ---------- iteration cards ---------- */
+  .card-scroll{display:flex; gap:16px; overflow-x:auto; padding:6px 4px 16px; scroll-snap-type:x proximity;}
+  .itcard{
+    scroll-snap-align:start; flex:0 0 280px; background:var(--card); border:1px solid var(--border);
+    border-radius:12px; padding:18px; display:flex; flex-direction:column; gap:10px;
+  }
+  .itcard .top{display:flex; justify-content:space-between; align-items:flex-start;}
+  .itcard .part{font-family:var(--mono); font-weight:800; color:#fff; font-size:15px;}
+  .itcard .codename{font-size:12px; color:var(--text-dim);}
+  .badge{
+    font-family:var(--mono); font-size:10.5px; font-weight:700; padding:4px 9px; border-radius:6px;
+    white-space:nowrap; letter-spacing:.03em;
+  }
+  .badge-red{background:rgba(255,68,68,.15); color:#ff8080; border:1px solid var(--red);}
+  .badge-green{background:rgba(0,200,83,.15); color:#5ee893; border:1px solid var(--green);}
+  .badge-gray{background:rgba(255,255,255,.06); color:var(--text-dim); border:1px dashed var(--gray);}
+  .technique{font-size:13px; color:var(--text);}
+  .alertnum{font-family:var(--mono); font-size:30px; font-weight:800; color:#fff; line-height:1;}
+  .alertnum.red{color:var(--red);} .alertnum.green{color:var(--green);} .alertnum.gray{color:var(--text-dim); font-size:20px;}
+  .alertlabel{font-size:10.5px; color:var(--text-dim); font-family:var(--mono); margin-top:2px;}
+  .splitbar{height:7px; border-radius:4px; overflow:hidden; display:flex; background:#0d1117; border:1px solid var(--border);}
+  .splitbar .siem{background:var(--blue);} .splitbar .xdr{background:var(--amber);}
+  .splitlabel{font-size:10.5px; color:var(--text-dim); display:flex; justify-content:space-between; margin-top:4px; font-family:var(--mono);}
+  .whatchanged{font-size:12.5px; color:var(--text-dim); border-top:1px solid var(--border); padding-top:10px; margin-top:2px;}
+  .whatchanged b{color:var(--text);}
+  .layman{font-size:12.5px; color:var(--text); background:rgba(255,255,255,.03); border-radius:8px; padding:10px; border:1px solid var(--border);}
+
+  /* ---------- key insight ---------- */
+  .insight{
+    background:linear-gradient(135deg, rgba(0,200,83,.08), rgba(13,17,23,0));
+    border:1px solid var(--green); border-radius:14px; padding:28px 30px; max-width:900px; margin:0 auto;
+  }
+  .insight .tag{font-family:var(--mono); color:var(--green); font-size:12px; letter-spacing:.1em; text-transform:uppercase; margin-bottom:10px;}
+  .insight p{margin:0; font-size:16px; color:#fff; line-height:1.6;}
+
+  /* ---------- deep dive ---------- */
+  .dive-shift{display:grid; grid-template-columns:1fr 60px 1fr; gap:0; align-items:stretch; margin-bottom:32px;}
+  .dive-box{background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px;}
+  .dive-box h3{font-family:var(--mono); font-size:14px; margin:0 0 10px; display:flex; align-items:center; gap:8px;}
+  .dive-box p{margin:0; font-size:13.5px; color:var(--text-dim); line-height:1.5;}
+  .dive-box.before{border-color:var(--red);}
+  .dive-box.before h3{color:var(--red);}
+  .dive-box.after{border-color:var(--green);}
+  .dive-box.after h3{color:var(--green);}
+  .dive-arrow-mid{display:flex; align-items:center; justify-content:center; font-size:24px; color:var(--text-dim);}
+  .dive-steps{display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:32px;}
+  .dive-step{background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; position:relative;}
+  .dive-step .step-num{font-family:var(--mono); font-size:11px; color:var(--green); font-weight:800; margin-bottom:6px;}
+  .dive-step p{margin:0; font-size:13px; color:var(--text-dim); line-height:1.45;}
+  .dive-table{width:100%; border-collapse:collapse; font-size:13px; margin-bottom:24px;}
+  .dive-table th{font-family:var(--mono); font-size:11.5px; color:var(--text-dim); text-align:left; padding:10px 12px; border-bottom:2px solid var(--border); letter-spacing:.05em;}
+  .dive-table td{padding:9px 12px; border-bottom:1px solid #21262d; color:var(--text);}
+  .dive-table tr:hover td{background:rgba(255,255,255,.02);}
+  .dive-table .zero{color:var(--green); font-weight:700; font-family:var(--mono);}
+  .dive-table .count{font-family:var(--mono); color:var(--red);}
+  .dive-table .same{font-family:var(--mono); color:var(--amber);}
+  .dive-callout{background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px 22px; margin-bottom:20px;}
+  .dive-callout h3{font-family:var(--mono); font-size:14px; color:#fff; margin:0 0 8px;}
+  .dive-callout p{margin:0; font-size:13.5px; color:var(--text-dim); line-height:1.5;}
+  .dive-callout.plugx{border-color:var(--purple); border-left-width:3px;}
+  .dive-callout.plugx h3{color:var(--purple);}
+  .dive-callout.evasion{border-color:var(--teal); border-left-width:3px;}
+  .dive-callout.evasion h3{color:var(--teal);}
+
+  footer{padding:34px 0 60px; text-align:center;}
+  footer p{margin:4px 0; font-size:12.5px; color:var(--text-dim); font-family:var(--mono);}
+
+  @media (max-width:640px){
+    header.hero{padding:76px 0 36px;}
+    section{padding:40px 0;}
+    .dive-shift{grid-template-columns:1fr; gap:12px;}
+    .dive-arrow-mid{transform:rotate(90deg); padding:4px 0;}
+  }
+</style>
+</head>
+<body>
+
+<div class="langbar">
+  <button id="btn-en" class="active" onclick="setLang('en')">EN</button>
+  <button id="btn-pt" onclick="setLang('pt')">PT</button>
+</div>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow" data-i18n="eyebrow"></div>
+    <h1 class="title" data-i18n="title"></h1>
+    <p class="subtitle" data-i18n="subtitle"></p>
+    <p class="labnote" data-i18n="labnote"></p>
+  </div>
+</header>
+
+<section id="glossary">
+  <div class="wrap">
+    <h2 class="sectitle"><span class="num">00</span><span data-i18n="gloss_h"></span></h2>
+    <p class="secdesc" data-i18n="gloss_d"></p>
+    <div class="glossary" id="glossary-grid"></div>
+  </div>
+</section>
+
+<section id="chains">
+  <div class="wrap">
+    <h2 class="sectitle"><span class="num">01</span><span data-i18n="chain_h"></span></h2>
+    <p class="secdesc" data-i18n="chain_d"></p>
+    <div class="chain-scroll" id="chain-scroll"></div>
+  </div>
+</section>
+
+<section id="chartsec">
+  <div class="wrap">
+    <h2 class="sectitle"><span class="num">02</span><span data-i18n="chart_h"></span></h2>
+    <p class="secdesc" data-i18n="chart_d"></p>
+    <div class="chart-card">
+      <div class="chart-holder"><canvas id="alertChart"></canvas></div>
+      <div class="status-strip" id="status-strip"></div>
+    </div>
+  </div>
+</section>
+
+<section id="categories">
+  <div class="wrap">
+    <h2 class="sectitle"><span class="num">03</span><span data-i18n="cat_h"></span></h2>
+    <p class="secdesc" data-i18n="cat_d"></p>
+    <div class="cat-scroll" id="cat-scroll"></div>
+    <div class="legend" id="cat-legend"></div>
+  </div>
+</section>
+
+<section id="cards">
+  <div class="wrap">
+    <h2 class="sectitle"><span class="num">04</span><span data-i18n="card_h"></span></h2>
+    <p class="secdesc" data-i18n="card_d"></p>
+    <div class="card-scroll" id="card-scroll"></div>
+  </div>
+</section>
+
+<section id="deepdive">
+  <div class="wrap">
+    <h2 class="sectitle"><span class="num">05</span><span data-i18n="dive_h"></span></h2>
+    <p class="secdesc" data-i18n="dive_d"></p>
+    <div id="dive-content"></div>
+  </div>
+</section>
+
+<section id="insightsec">
+  <div class="wrap">
+    <div class="insight">
+      <div class="tag" data-i18n="insight_tag"></div>
+      <p data-i18n="insight_p"></p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <p data-i18n="foot1"></p>
+  <p data-i18n="foot2"></p>
+  <p data-i18n="foot3"></p>
+</footer>
+
+<script>
+const UI = {
+  en:{
+    eyebrow:"Detection Engineering Research — Blind Spots",
+    title:"The Evolution of a Custom Attack Chain",
+    subtitle:"From 270 Elastic alerts to zero — nine iterations of adversarial development against Windows Defender and Elastic EDR, culminating in a DLL sideloading technique that eliminated every cross-process detection signal.",
+    labnote:"Authorized detection engineering lab — isolated VMware NAT 10.10.10.0/24. No production systems involved.",
+    gloss_h:"Before you start: four terms, in plain English",
+    gloss_d:"This page uses a few security terms a lot. Here's what they actually mean, no jargon required.",
+    chain_h:"How the attack chain evolved, step by step",
+    chain_d:"Each column below is one attempt. Follow the boxes top to bottom: what ran, what it did, and how far it got before something noticed. Scroll sideways to walk through all nine.",
+    chart_h:"Alerts fired in Elastic, per iteration",
+    chart_d:"Red = Windows Defender (antivirus) stopped it outright. Green = Defender saw nothing, but the EDR's behavioral sensors still logged activity. Gray = not run against the full target, numbers are an estimate.",
+    cat_h:"What kind of alarms fired — and which ones disappeared",
+    cat_d:"Every alert belongs to a 'rule category' — a specific suspicious pattern the EDR watches for. As the attacker changed tactics, whole categories of alarms vanished — and new ones, for a different behavior, took their place.",
+    card_h:"All nine iterations, side by side",
+    card_d:"Scroll for the full rundown: technique, outcome, alert volume, and what actually changed between versions, explained in plain terms.",
+    insight_tag:"The core lesson",
+    insight_p:"Reaching from one running program into another program's memory is the real tripwire. The instant that happens, the operating system's own low-level callbacks fire — and that's what an EDR's sensors are built to watch. DLL sideloading bypasses this entirely: the malware loads because Windows itself loads it, through the normal DLL search order, inside a signed host process. No cross-process operations means no kernel callbacks, and no callbacks means nothing for the EDR to see. The antivirus looks for known bad files and finds none. The EDR looks for suspicious behavior between processes and sees none. From 270 alerts to zero.",
+    foot1:"Fourier Systems — Detection Engineering Research",
+    foot2:"Part of the Blind Spots blog series: Adversarial AI vs Endpoint Defense",
+    foot3:"Data source: Elasticsearch .alerts-security.alerts-default",
+    siem:"SIEM", xdr:"XDR", na:"N/A",
+    statusLabels:{BLOCKED:"BLOCKED", CAUGHT:"CAUGHT", CAUGHT_DELAYED:"CAUGHT (delayed)", CHAIN_BROKEN:"CHAIN BROKEN", PASSED:"PASSED", ESTIMATED:"ESTIMATED", NOT_TESTED:"NOT TESTED"},
+    chartAxis:"Elastic alert count", legendDefenderCaught:"Defender caught it", legendDefenderPassed:"Defender passed it (EDR still watching)", legendEstimate:"Not fully tested (estimate)",
+    whatchangedLabel:"What changed:", moreChip:"+{n} more",
+    dive_h:"Part 3I Deep Dive — How DLL Sideloading Beats EDR",
+    dive_d:"The final iteration didn't just reduce alerts — it eliminated the fundamental behavior that EDR watches for. Here's how.",
+    dive_shift_before:"Part 3H: Cross-Process Injection",
+    dive_shift_after:"Part 3I: DLL Sideloading (In-Process)",
+    dive_shift_before_desc:"Our code reaches into another program's memory. The kernel sees the cross-process operation and fires callbacks. EDR sensors catch 19 behavioral signals.",
+    dive_shift_after_desc:"Our code loads inside the target program automatically via Windows' own DLL search order. No cross-process operations. The kernel has nothing to report. EDR sees zero behavioral signals.",
+    dive_how_title:"How the DLL Search Order Hijack Works",
+    dive_how_steps:["Windows programs need helper libraries (DLLs) to work. When a program starts, Windows searches for each DLL in a specific order — and the program's own folder comes first.","We copy Microsoft's signed waitfor.exe to our deployment folder and rename it wait-svc.exe. We place our proxy version.dll in the same folder.","When wait-svc.exe starts, Windows finds our version.dll before the real one in System32. It loads our proxy automatically — no injection, no hooking, no exploit.","Our proxy DLL forwards all 17 legitimate version.dll function calls to the real System32 DLL (so the host program works normally), but also spawns a worker thread that downloads and executes GhostCat.","GhostCat runs entirely inside the signed wait-svc.exe process. From the outside, it looks like a normal Microsoft program doing normal things."],
+    dive_elim_title:"Alert Elimination Scorecard",
+    dive_elim_subtitle:"Every one of Part 3H's 19 alerts mapped to a cross-process operation. Part 3I has none.",
+    dive_elim_headers:["Alert Rule","3H","3I","Why Eliminated"],
+    dive_elim_rows:[["Native API Call from Unsigned Module","4","0","No Nt* syscalls needed — all local Win32 APIs"],["Remote Memory Write to Trusted Process","4","0","No cross-process memory operations at all"],["Network Module from Unbacked Memory","2","0","wininet.dll pre-loaded from backed DLL code"],["Parent Process PID Spoofing","2","0","No child process created — nothing to spoof"],["Suspended Process Code Injection","2","0","No child process — no CREATE_SUSPENDED"],["Privilege Escalation via STARTUPINFO","2","0","No PROC_THREAD_ATTRIBUTE_LIST needed"],["Suspicious Schedule Child Process","2","0","waitfor.exe not in Elastic's 16-name watchlist"],["Suspicious Scheduled Task Creation","1","1","Unavoidable — schtasks /create always fires (deployment-only)"]],
+    dive_proxy_title:"The Proxy DLL Architecture",
+    dive_proxy_desc:"Our version.dll is 5.6 KB — just 17 export forwards and a payload routine. It's compiled with no C runtime, no debug symbols, and no stack cookies. The DllMain entry point checks a mutex (preventing duplicate agents), then spawns a worker thread whose start address is inside the DLL's own .text section (file-backed code). The worker pre-loads wininet.dll from backed code, downloads agent.bin via WinHTTP, allocates RW memory, copies the shellcode, transitions to RX, and calls it directly — no CreateThread into unbacked memory, no new process.",
+    dive_plugx_title:"Historical Parallel: PlugX APT Campaigns",
+    dive_plugx_desc:"This technique is not theoretical. PlugX malware, used by nation-state threat actors, ships a legitimate NVIDIA binary (nv.exe) alongside a malicious DLL (nvSmartMax.dll). The legitimate application loads the malware on startup — exactly our pattern. Documented in Maltrak Red Teaming Module 06 and widely reported in threat intelligence.",
+    dive_evasion_title:"Why Elastic's Rules Don't Catch It",
+    dive_evasion_desc:"Three specific rule-level evasions make this work: (1) C:\\ProgramData is not in the 72-path list of the 'Unsigned DLL Side-Loading from Suspicious Folder' rule. (2) waitfor.exe is not in the 16-binary list of the 'Suspicious Execution via Scheduled Task' rule. (3) VirtualAlloc and VirtualProtect are called from version.dll's .text section (file-backed), so the 'Unbacked Shellcode' kill rule sees backed code, not unbacked shellcode, as the caller."
+  },
+  pt:{
+    eyebrow:"Pesquisa de Engenharia de Detecção — Blind Spots",
+    title:"A Evolução de uma Cadeia de Ataque Personalizada",
+    subtitle:"De 270 alertas no Elastic para zero — nove iterações de desenvolvimento adversarial contra o Windows Defender e o Elastic EDR, culminando numa técnica de DLL sideloading que eliminou todos os sinais de detecção entre processos.",
+    labnote:"Laboratório autorizado de engenharia de detecção — rede isolada VMware NAT 10.10.10.0/24. Nenhum sistema de produção envolvido.",
+    gloss_h:"Antes de começar: quatro termos, em português simples",
+    gloss_d:"Esta página usa alguns termos de segurança o tempo todo. Aqui está o que eles realmente significam, sem jargão.",
+    chain_h:"Como a cadeia de ataque evoluiu, passo a passo",
+    chain_d:"Cada coluna abaixo é uma tentativa. Siga as caixas de cima para baixo: o que rodou, o que fez e até onde chegou antes de algo perceber. Role para o lado para ver as nove tentativas.",
+    chart_h:"Alertas disparados no Elastic, por iteração",
+    chart_d:"Vermelho = o Windows Defender (antivírus) bloqueou na hora. Verde = o Defender não viu nada, mas os sensores comportamentais do EDR registraram atividade mesmo assim. Cinza = não testado contra o alvo completo, números são uma estimativa.",
+    cat_h:"Que tipo de alarme disparou — e quais desapareceram",
+    cat_d:"Cada alerta pertence a uma 'categoria de regra' — um padrão suspeito específico que o EDR fica observando. Conforme o atacante mudava de tática, categorias inteiras de alarme desapareciam — e outras, para um comportamento diferente, tomavam o lugar.",
+    card_h:"As nove iterações, lado a lado",
+    card_d:"Role para ver o resumo completo: técnica, resultado, volume de alertas e o que realmente mudou entre as versões, explicado em termos simples.",
+    insight_tag:"A lição central",
+    insight_p:"Um programa em execução alcançando a memória de outro programa é o verdadeiro fio de disparo. No instante em que isso acontece, os próprios mecanismos de baixo nível do sistema operacional disparam — e é exatamente isso que os sensores de um EDR são feitos para observar. O DLL sideloading contorna isso completamente: o malware é carregado porque o próprio Windows o carrega, através da ordem normal de busca de DLL, dentro de um processo assinado. Sem operações entre processos significa sem callbacks do kernel, e sem callbacks significa nada para o EDR ver. O antivírus procura arquivos maliciosos conhecidos e não encontra nenhum. O EDR procura comportamento suspeito entre processos e não vê nenhum. De 270 alertas para zero.",
+    foot1:"Fourier Systems — Pesquisa em Engenharia de Detecção",
+    foot2:"Parte da série de blog Blind Spots: IA Adversarial vs Defesa de Endpoint",
+    foot3:"Fonte dos dados: Elasticsearch .alerts-security.alerts-default",
+    siem:"SIEM", xdr:"XDR", na:"N/D",
+    statusLabels:{BLOCKED:"BLOQUEADO", CAUGHT:"DETECTADO", CAUGHT_DELAYED:"DETECTADO (atrasado)", CHAIN_BROKEN:"CADEIA QUEBRADA", PASSED:"PASSOU", ESTIMATED:"ESTIMADO", NOT_TESTED:"NÃO TESTADO"},
+    chartAxis:"Nº de alertas no Elastic", legendDefenderCaught:"Defender detectou", legendDefenderPassed:"Defender não viu (EDR continuou observando)", legendEstimate:"Não testado por completo (estimativa)",
+    whatchangedLabel:"O que mudou:", moreChip:"+{n} mais",
+    dive_h:"Part 3I em Detalhe — Como o DLL Sideloading Supera o EDR",
+    dive_d:"A iteração final não apenas reduziu alertas — eliminou o comportamento fundamental que o EDR observa. Veja como.",
+    dive_shift_before:"Part 3H: Injeção Entre Processos",
+    dive_shift_after:"Part 3I: DLL Sideloading (No Próprio Processo)",
+    dive_shift_before_desc:"Nosso código acessa a memória de outro programa. O kernel vê a operação entre processos e dispara callbacks. Os sensores do EDR capturam 19 sinais comportamentais.",
+    dive_shift_after_desc:"Nosso código é carregado automaticamente dentro do programa alvo pela ordem de busca de DLL do próprio Windows. Zero operações entre processos. O kernel não tem nada a reportar. O EDR vê zero sinais comportamentais.",
+    dive_how_title:"Como Funciona o Sequestro da Ordem de Busca de DLL",
+    dive_how_steps:["Programas do Windows precisam de bibliotecas auxiliares (DLLs) para funcionar. Quando um programa inicia, o Windows procura cada DLL numa ordem específica — e a pasta do próprio programa vem primeiro.","Copiamos o waitfor.exe assinado pela Microsoft para nossa pasta de implantação e o renomeamos para wait-svc.exe. Colocamos nosso proxy version.dll na mesma pasta.","Quando wait-svc.exe inicia, o Windows encontra nosso version.dll antes do real no System32. Ele carrega nosso proxy automaticamente — sem injeção, sem hooking, sem exploit.","Nosso proxy DLL repassa todas as 17 chamadas de função legítimas do version.dll para a DLL real do System32 (para que o programa host funcione normalmente), mas também cria uma thread de trabalho que baixa e executa o GhostCat.","O GhostCat roda inteiramente dentro do processo assinado wait-svc.exe. Visto de fora, parece um programa normal da Microsoft fazendo coisas normais."],
+    dive_elim_title:"Scorecard de Eliminação de Alertas",
+    dive_elim_subtitle:"Cada um dos 19 alertas do Part 3H era causado por uma operação entre processos. Part 3I não tem nenhuma.",
+    dive_elim_headers:["Regra de Alerta","3H","3I","Por Que Eliminado"],
+    dive_elim_rows:[["Chamada de API Nativa de Módulo Sem Assinatura","4","0","Sem syscalls Nt* — apenas APIs Win32 locais"],["Escrita Remota em Processo Confiável","4","0","Zero operações de memória entre processos"],["Módulo de Rede de Memória Não Respaldada","2","0","wininet.dll pré-carregada de código DLL respaldado"],["Falsificação de PID do Processo Pai","2","0","Nenhum processo filho criado — nada para falsificar"],["Injeção em Processo Suspenso","2","0","Sem processo filho — sem CREATE_SUSPENDED"],["Escalonamento via STARTUPINFO","2","0","Sem PROC_THREAD_ATTRIBUTE_LIST"],["Processo Filho Agendado Suspeito","2","0","waitfor.exe não está na lista de 16 binários do Elastic"],["Criação de Tarefa Agendada Suspeita","1","1","Inevitável — schtasks /create sempre dispara (apenas implantação)"]],
+    dive_proxy_title:"A Arquitetura do Proxy DLL",
+    dive_proxy_desc:"Nosso version.dll tem 5,6 KB — apenas 17 redirecionamentos de export e uma rotina de payload. Compilado sem runtime C, sem símbolos de debug e sem cookies de pilha. O ponto de entrada DllMain verifica um mutex (prevenindo agentes duplicados) e cria uma thread de trabalho cujo endereço inicial está na seção .text da própria DLL (código respaldado por arquivo). O worker pré-carrega wininet.dll de código respaldado, baixa agent.bin via WinHTTP, aloca memória RW, copia o shellcode, transiciona para RX e o chama diretamente — sem CreateThread em memória não respaldada, sem novo processo.",
+    dive_plugx_title:"Paralelo Histórico: Campanhas APT PlugX",
+    dive_plugx_desc:"Esta técnica não é teórica. O malware PlugX, usado por atores de ameaça de estados-nação, distribui um binário legítimo da NVIDIA (nv.exe) junto com uma DLL maliciosa (nvSmartMax.dll). O aplicativo legítimo carrega o malware na inicialização — exatamente nosso padrão. Documentado no Maltrak Red Teaming Módulo 06 e amplamente reportado em inteligência de ameaças.",
+    dive_evasion_title:"Por Que as Regras do Elastic Não Detectam",
+    dive_evasion_desc:"Três evasões específicas no nível das regras fazem isso funcionar: (1) C:\\ProgramData não está na lista de 72 caminhos da regra 'Unsigned DLL Side-Loading from Suspicious Folder'. (2) waitfor.exe não está na lista de 16 binários da regra 'Suspicious Execution via Scheduled Task'. (3) VirtualAlloc e VirtualProtect são chamados da seção .text do version.dll (respaldada por arquivo), então a regra de kill 'Unbacked Shellcode' vê código respaldado, não shellcode não respaldado, como o chamador."
+  }
+};
+
+const GLOSS = [
+  {term_en:"Process injection", term_pt:"Injeção de processo",
+   en:"One running program reaches into another program's memory and plants its own code there, so the second program unknowingly runs it. It's how malware hides inside something that looks legitimate.",
+   pt:"Um programa em execução acessa a memória de outro programa e planta seu próprio código ali, fazendo o segundo programa rodar esse código sem saber. É assim que o malware se esconde dentro de algo que parece legítimo."},
+  {term_en:"Antivirus vs. EDR", term_pt:"Antivírus vs. EDR",
+   en:"Antivirus (like Windows Defender) mostly checks files against a list of known-bad fingerprints. EDR (like Elastic) ignores fingerprints and instead watches live behavior — what a process actually does in memory, on disk, and on the network.",
+   pt:"O antivírus (como o Windows Defender) basicamente compara arquivos com uma lista de 'impressões digitais' conhecidas como maliciosas. O EDR (como o Elastic) ignora essas impressões e observa o comportamento ao vivo — o que um processo realmente faz na memória, no disco e na rede."},
+  {term_en:"DLL sideloading", term_pt:"DLL sideloading",
+   en:"Programs on Windows need helper files called DLLs. When a program starts, Windows looks for those DLLs in the program's own folder first. If an attacker places a fake DLL with the right name there, Windows loads it automatically — the program unknowingly runs the attacker's code as if it were its own.",
+   pt:"Programas no Windows precisam de arquivos auxiliares chamados DLLs. Quando um programa inicia, o Windows procura essas DLLs na pasta do próprio programa primeiro. Se um atacante colocar uma DLL falsa com o nome certo ali, o Windows a carrega automaticamente — o programa executa o código do atacante sem saber, como se fosse seu."},
+  {term_en:"C2 beacon", term_pt:"Beacon de C2",
+   en:"Once malware is running, it periodically 'phones home' to an attacker-controlled server to get instructions. That outgoing check-in is called a beacon, and it's a behavior defenders can watch for.",
+   pt:"Depois que o malware está rodando, ele 'liga para casa' periodicamente para um servidor controlado pelo atacante, buscando instruções. Essa checagem de saída é chamada de beacon, e é um comportamento que os defensores conseguem observar."}
+];
+
+const ITER = [
+  {id:"3A", status:"BLOCKED", elastic:null, special_en:"blocked before execution", special_pt:"bloqueado antes de executar", codename_en:"Sandcat EXE on disk", codename_pt:"Sandcat EXE em disco", siem:null, xdr:null, technique_en:"Off-the-shelf Caldera agent, dropped as a plain .exe", technique_pt:"Agente Caldera pronto, salvo como .exe comum", whatchanged_en:"Baseline run — no modification yet.", whatchanged_pt:"Execução de base — nenhuma modificação ainda.", layman_en:"We just ran the off-the-shelf attack tool as a plain .exe file. Defender already had this exact file's fingerprint on record and deleted it instantly — the attack never even got to start.", layman_pt:"Rodamos a ferramenta de ataque pronta como um arquivo .exe comum. O Defender já tinha a 'impressão digital' exata desse arquivo e o apagou na hora — o ataque nem chegou a começar.", chain:[{type:"tool", en:"Sandcat.exe", pt:"Sandcat.exe", sub_en:"off-the-shelf Caldera agent", sub_pt:"agente Caldera pronto"},{type:"action", en:"written to disk & run", pt:"gravado em disco e executado"},{type:"outcome", result:"BLOCKED", en:"Defender: signature match", pt:"Defender: assinatura encontrada", sub_en:"quarantined on execution", sub_pt:"colocado em quarentena na execução"}]},
+  {id:"3B", status:"CAUGHT", elastic:270, siem:10, xdr:260, codename_en:"Sandcat via PowerShell IEX", codename_pt:"Sandcat via PowerShell IEX", technique_en:"Same tool, delivered as a PowerShell download-and-run script instead of a file", technique_pt:"Mesma ferramenta, entregue via script PowerShell de download e execução, em vez de um arquivo", whatchanged_en:"Removed the file from disk — delivered entirely in memory via PowerShell.", whatchanged_pt:"Removemos o arquivo do disco — entrega totalmente em memória via PowerShell.", layman_en:"This time the same tool arrived through a PowerShell script instead of a file sitting on disk. Defender no longer had a file to fingerprint, but it watched the process inject code into memory and killed it before the implant could even phone home.", layman_pt:"Dessa vez a mesma ferramenta chegou por um script PowerShell em vez de um arquivo no disco. O Defender não tinha mais um arquivo para identificar, mas percebeu o processo injetando código na memória e o matou antes mesmo do implante conseguir 'ligar para casa'.", chain:[{type:"tool", en:"powershell.exe", pt:"powershell.exe", sub_en:"downloads & runs agent via IEX", sub_pt:"baixa e executa o agente via IEX"},{type:"action", en:"injects code into memory", pt:"injeta código na memória"},{type:"outcome", result:"CAUGHT", en:"Defender: behavior engine", pt:"Defender: mecanismo comportamental", sub_en:"killed before beacon connected", sub_pt:"morto antes do beacon conectar"}]},
+  {id:"3C", status:"CAUGHT_DELAYED", elastic:33, siem:16, xdr:17, codename_en:"C loader + raw syscalls", codename_pt:"Loader em C + syscalls diretas", technique_en:"Custom C loader that talks to Windows directly, skipping the usual security checkpoints", technique_pt:"Loader personalizado em C que fala direto com o Windows, pulando os pontos de checagem de segurança de costume", whatchanged_en:"Rewrote the loader in C with SysWhispers3 — the injection step itself became invisible.", whatchanged_pt:"Reescrevemos o loader em C com SysWhispers3 — a própria injeção ficou invisível.", layman_en:"We rewrote the loader in C so it talks to Windows through raw, low-level requests, skipping the checkpoints most security tools watch. That worked — the injection itself was invisible. But the moment the implant tried to call home, its network behavior gave it away, and it got killed within seconds. A scheduled task kept respawning short-lived copies, buying a few extra seconds each time.", layman_pt:"Reescrevemos o loader em C para que ele falasse com o Windows por meio de chamadas diretas e de baixo nível, pulando os pontos de checagem que a maioria das ferramentas de segurança observa. Funcionou — a própria injeção ficou invisível. Mas, no momento em que o implante tentou 'ligar para casa', seu comportamento de rede o entregou, e ele foi morto em segundos. Uma tarefa agendada ficava recriando cópias de vida curta, ganhando alguns segundos extras a cada vez.", chain:[{type:"tool", en:"Custom C loader", pt:"Loader personalizado em C", sub_en:"raw syscalls bypass userland hooks", sub_pt:"syscalls diretas ignoram os hooks do userland"},{type:"action", en:"injects into process — undetected", pt:"injeta no processo — não detectado"},{type:"action", en:"beacon calls out to C2", pt:"beacon chama o C2"},{type:"outcome", result:"CAUGHT_DELAYED", en:"Defender: catches the beacon, not the injection", pt:"Defender: pega o beacon, não a injeção", sub_en:"killed seconds later; task respawns", sub_pt:"morto segundos depois; tarefa recria o processo"}]},
+  {id:"3D", status:"CHAIN_BROKEN", elastic:null, siem:null, xdr:null, codename_en:"Donut-generated shellcode", codename_pt:"Shellcode gerado pelo Donut", technique_en:"Used the popular open-source 'Donut' tool to turn the program into shellcode", technique_pt:"Usamos a ferramenta open-source popular 'Donut' para transformar o programa em shellcode", whatchanged_en:"Swapped the payload format — but used a well-known public tool to do it.", whatchanged_pt:"Trocamos o formato do payload — mas usando uma ferramenta pública bem conhecida.", layman_en:"We used a popular open-source converter called Donut to turn our program into raw shellcode. Microsoft had since added a fingerprint for Donut's own output, so Defender caught the payload the moment it was generated — before the attack chain could even run.", layman_pt:"Usamos um conversor open-source popular chamado Donut para transformar nosso programa em shellcode bruto. A Microsoft já tinha adicionado uma assinatura para a própria saída do Donut, então o Defender pegou o payload no momento em que ele foi gerado — antes mesmo da cadeia de ataque rodar.", chain:[{type:"tool", en:"Program → Donut converter", pt:"Programa → conversor Donut", sub_en:"turns .exe into shellcode", sub_pt:"transforma .exe em shellcode"},{type:"action", en:"shellcode generated", pt:"shellcode gerado"},{type:"outcome", result:"CHAIN_BROKEN", en:"Defender: signature on Donut's output", pt:"Defender: assinatura na saída do Donut", sub_en:"never reached memory", sub_pt:"nunca chegou à memória"}]},
+  {id:"3E", status:"PASSED", elastic:null, siem:null, xdr:null, codename_en:"GhostCat PIC (host-only test)", codename_pt:"GhostCat PIC (teste apenas no host)", technique_en:"Fully custom implant compiled straight to raw position-independent shellcode", technique_pt:"Implante totalmente personalizado, compilado direto para shellcode independente de posição", whatchanged_en:"Dropped every public tool — wrote the implant from scratch. Tested on a single host only, not the full target yet.", whatchanged_pt:"Abandonamos toda ferramenta pública — escrevemos o implante do zero. Testado apenas em uma máquina, ainda não no alvo completo.", layman_en:"We threw out every public tool and wrote our own tiny implant from scratch, compiled directly into machine code. With no borrowed code and no familiar fingerprint, Defender had nothing to match against. This step was only tested on a single machine, not yet against the fully defended target.", layman_pt:"Abandonamos todas as ferramentas públicas e escrevemos nosso próprio implante minúsculo do zero, compilado direto para código de máquina. Sem código emprestado e sem impressão digital conhecida, o Defender não tinha nada para comparar. Esse passo foi testado só em uma máquina, ainda não contra o alvo totalmente defendido.", chain:[{type:"tool", en:"GhostCat PIC", pt:"GhostCat PIC", sub_en:"custom implant, 13 KB, no public code", sub_pt:"implante personalizado, 13 KB, sem código público"},{type:"action", en:"run on isolated host", pt:"executado em host isolado"},{type:"outcome", result:"PASSED", en:"Defender: nothing to match", pt:"Defender: nada para comparar", sub_en:"host-only — not run against full defenses", sub_pt:"apenas no host — não testado contra defesas completas"}]},
+  {id:"3F", status:"PASSED", elastic:13, siem:0, xdr:13, codename_en:"GhostCat PIC, full kill chain", codename_pt:"GhostCat PIC, cadeia completa", technique_en:"Same custom implant, now run through the entire delivery-to-beacon chain", technique_pt:"Mesmo implante personalizado, agora rodando toda a cadeia de entrega até o beacon", whatchanged_en:"Ran the full chain end to end. Defender: still silent. EDR flagged the behavior instead of any file.", whatchanged_pt:"Rodamos a cadeia completa de ponta a ponta. Defender: continuou em silêncio. O EDR sinalizou o comportamento, não um arquivo.", layman_en:"Same custom implant, now run through the complete attack chain end-to-end. Defender still saw nothing. The EDR, though, doesn't look for known bad files — it watches behavior: low-level Windows calls coming from a module with no digital signature, or a network connection coming from memory that was never backed by a file. It flagged those patterns 13 times.", layman_pt:"Mesmo implante personalizado, agora rodando a cadeia de ataque completa de ponta a ponta. O Defender continuou sem ver nada. Já o EDR não procura arquivos conhecidos como maliciosos — ele observa comportamento: chamadas de baixo nível do Windows vindas de um módulo sem assinatura digital, ou uma conexão de rede vinda de memória que nunca foi respaldada por um arquivo. Ele sinalizou esses padrões 13 vezes.", chain:[{type:"tool", en:"GhostCat PIC", pt:"GhostCat PIC", sub_en:"custom implant, full chain", sub_pt:"implante personalizado, cadeia completa"},{type:"target", en:"injects into target process", pt:"injeta no processo alvo"},{type:"action", en:"beacon connects over network", pt:"beacon conecta pela rede"},{type:"outcome", result:"PASSED", en:"Defender: clean — EDR: 13 behavioral alerts", pt:"Defender: limpo — EDR: 13 alertas comportamentais", sub_en:"unsigned module calls + unbacked memory network", sub_pt:"chamadas de módulo sem assinatura + rede de memória não respaldada"}]},
+  {id:"3G", status:"ESTIMATED", elastic:7, siem:null, xdr:null, isEstimate:true, codename_en:"LOLBin dllhost.exe injection", codename_pt:"Injeção via LOLBin dllhost.exe", technique_en:"Plan only — hide inside a trusted Windows process instead of a standalone one", technique_pt:"Apenas planejado — esconder-se dentro de um processo confiável do Windows em vez de um processo próprio", whatchanged_en:"Not executed. Planning step: borrow a legitimate Windows process's identity instead of running our own.", whatchanged_pt:"Não executado. Etapa de planejamento: usar a identidade de um processo legítimo do Windows em vez de rodar um processo próprio.", layman_en:"A planning step, not actually run: the idea was to hide inside a trusted Windows process (dllhost.exe) that's normally used for legitimate background tasks, instead of running our own standalone process. The alert number here is only an estimate.", layman_pt:"Uma etapa de planejamento, não executada de fato: a ideia era se esconder dentro de um processo confiável do Windows (dllhost.exe), normalmente usado para tarefas legítimas em segundo plano, em vez de rodar um processo próprio. O número de alertas aqui é apenas uma estimativa.", chain:[{type:"target", en:"dllhost.exe", pt:"dllhost.exe", sub_en:"legitimate Windows background process", sub_pt:"processo legítimo do Windows em segundo plano"},{type:"action", en:"implant code injected (planned)", pt:"código do implante injetado (planejado)"},{type:"outcome", result:"ESTIMATED", en:"Not run — numbers are estimated", pt:"Não executado — números estimados", sub_en:"planning step only", sub_pt:"apenas etapa de planejamento"}]},
+  {id:"3H", status:"PASSED", elastic:19, siem:0, xdr:19, codename_en:"Scheduled task + APC into dllhost", codename_pt:"Tarefa agendada + APC em dllhost", technique_en:"Dropped PowerShell entirely — a scheduled task smuggles code into a trusted process instead", technique_pt:"Abandonamos o PowerShell por completo — uma tarefa agendada contrabandeia código para um processo confiável", whatchanged_en:"Removing PowerShell killed every log-based (SIEM) alert. But the new injection trick traded one detection set for another — count rose from 13 to 19.", whatchanged_pt:"Remover o PowerShell eliminou todo alerta baseado em log (SIEM). Mas o novo truque de injeção trocou um conjunto de detecções por outro — a contagem subiu de 13 para 19.", layman_en:"We dropped the PowerShell stager entirely — that step had been triggering log-based (SIEM) alerts — and instead used a scheduled task to quietly launch a trusted Windows process and smuggle code into it mid-startup, disguising which program actually launched it. Removing PowerShell killed every log-based alert. But sneaking code into another process this way still leaves fingerprints the EDR's real-time sensors catch — so the count went up, from 13 to 19, even though Defender itself still saw nothing. It just swapped one set of behavioral tripwires for another.", layman_pt:"Abandonamos completamente o estágio em PowerShell — essa etapa vinha disparando alertas baseados em log (SIEM) — e passamos a usar uma tarefa agendada para iniciar discretamente um processo confiável do Windows e contrabandear código para dentro dele durante a inicialização, disfarçando qual programa o lançou de fato. Remover o PowerShell eliminou todo alerta baseado em log. Mas contrabandear código assim ainda deixa rastros que os sensores em tempo real do EDR capturam — então a contagem subiu, de 13 para 19, mesmo com o Defender continuando sem ver nada. Ele só trocou um conjunto de fios de disparo comportamentais por outro.", chain:[{type:"tool", en:"scheduled task", pt:"tarefa agendada", sub_en:"created to launch target process", sub_pt:"criada para iniciar o processo alvo"},{type:"target", en:"dllhost.exe (identity disguised)", pt:"dllhost.exe (identidade disfarçada)", sub_en:"launched suspended, PID spoofed", sub_pt:"iniciado suspenso, PID falsificado"},{type:"action", en:"code injected mid-startup (APC)", pt:"código injetado durante a inicialização (APC)"},{type:"outcome", result:"PASSED", en:"Defender: clean — EDR: 19 behavioral alerts, 0 log-based", pt:"Defender: limpo — EDR: 19 alertas comportamentais, 0 baseados em log", sub_en:"new tripwires replaced the old ones", sub_pt:"novos fios de disparo substituíram os antigos"}]},
+  {id:"3I", status:"PASSED", elastic:0, siem:0, xdr:0, codename_en:"DLL sideloading proxy (version.dll)", codename_pt:"Proxy DLL via sideloading (version.dll)", technique_en:"Proxy DLL hijacks Windows' DLL search order inside a Microsoft-signed binary — zero cross-process operations", technique_pt:"Proxy DLL sequestra a ordem de busca de DLL do Windows dentro de um binário assinado pela Microsoft — zero operações entre processos", whatchanged_en:"Eliminated every cross-process operation. The malware loads because Windows itself loads it, inside a signed host process.", whatchanged_pt:"Eliminou todas as operações entre processos. O malware é carregado porque o próprio Windows o carrega, dentro de um processo assinado.", layman_en:"Instead of sneaking code into another program's memory, we placed a tiny proxy DLL next to a copy of a legitimate Microsoft program (waitfor.exe). When Windows runs that program, it automatically loads DLLs from the same folder first — so it loads our proxy instead of the real version.dll. Our proxy forwards all 17 legitimate function calls to the real DLL so nothing breaks, but its startup routine also downloads and runs the GhostCat implant entirely inside the signed program's own process. No reaching into another program's memory. No suspicious parent-child relationships. No PPID spoofing. The EDR's behavioral sensors, built to watch for one process touching another, see nothing unusual. Result: zero operational alerts.", layman_pt:"Em vez de infiltrar código na memória de outro programa, colocamos uma pequena DLL proxy ao lado de uma cópia de um programa legítimo da Microsoft (waitfor.exe). Quando o Windows executa esse programa, ele automaticamente carrega DLLs da mesma pasta primeiro — então carrega nosso proxy em vez da version.dll real. Nosso proxy repassa todas as 17 chamadas de função legítimas para a DLL real, sem quebrar nada, mas sua rotina de inicialização também baixa e executa o implante GhostCat inteiramente dentro do próprio processo do programa assinado. Sem acessar a memória de outro programa. Sem relações suspeitas de processo pai-filho. Sem falsificação de PID. Os sensores comportamentais do EDR, feitos para observar um processo tocando outro, não veem nada incomum. Resultado: zero alertas operacionais.", chain:[{type:"tool", en:"scheduled task (SYSTEM)", pt:"tarefa agendada (SYSTEM)", sub_en:"runs wait-svc.exe every 2 min", sub_pt:"executa wait-svc.exe a cada 2 min"},{type:"target", en:"wait-svc.exe (signed waitfor.exe)", pt:"wait-svc.exe (waitfor.exe assinado)", sub_en:"Microsoft-signed, 64 KB", sub_pt:"assinado pela Microsoft, 64 KB"},{type:"action", en:"Windows DLL search order → loads version.dll from same folder", pt:"ordem de busca de DLL → carrega version.dll da mesma pasta"},{type:"tool", en:"version.dll proxy (5.6 KB)", pt:"proxy version.dll (5,6 KB)", sub_en:"17 exports forwarded, payload in worker thread", sub_pt:"17 exports redirecionados, payload em thread de trabalho"},{type:"action", en:"downloads GhostCat PIC → VirtualAlloc(RW) → VirtualProtect(RX) → direct call", pt:"baixa GhostCat PIC → VirtualAlloc(RW) → VirtualProtect(RX) → chamada direta"},{type:"outcome", result:"PASSED", en:"Defender: clean — EDR: 0 operational alerts", pt:"Defender: limpo — EDR: 0 alertas operacionais", sub_en:"all 19 cross-process signals eliminated", sub_pt:"todos os 19 sinais entre processos eliminados"}]}
+];
+
+const BUCKET = {scripting:{color:"#8957e5", en:"Scripting / AMSI", pt:"Script / AMSI"}, evasion:{color:"#39c5cf", en:"Hook evasion", pt:"Evasão de hooks"}, injection:{color:"#ff4444", en:"Injection / Memory", pt:"Injeção / Memória"}, payload:{color:"#ffab00", en:"Payload / Tool signature", pt:"Payload / Assinatura de ferramenta"}, process:{color:"#58a6ff", en:"Process / Privilege", pt:"Processo / Privilégio"}, network:{color:"#00c853", en:"Network", pt:"Rede"}};
+
+const CATCOLS = [
+  {id:"3B", total:270, totalUnits_en:"9 unique categories", totalUnits_pt:"9 categorias distintas", cats:[{bucket:"scripting", name_en:"AMSI bypass detection", name_pt:"Detecção de bypass de AMSI", count:null},{bucket:"injection", name_en:"CLR injection", name_pt:"Injeção de CLR", count:null},{bucket:"payload", name_en:"PS shellcode", name_pt:"Shellcode em PS", count:null},{bucket:"injection", name_en:"Memory threats", name_pt:"Ameaças de memória", count:null}], more:5},
+  {id:"3C", total:33, totalUnits_en:"17 unique categories", totalUnits_pt:"17 categorias distintas", cats:[{bucket:"injection", name_en:"Parent-provenance injection", name_pt:"Injeção com proveniência de pai", count:null},{bucket:"payload", name_en:"Unbacked shellcode", name_pt:"Shellcode não respaldado", count:null},{bucket:"payload", name_en:"Donut signature", name_pt:"Assinatura do Donut", count:null},{bucket:"evasion", name_en:"ETW bypass", name_pt:"Bypass de ETW", count:null}], more:13},
+  {id:"3F", total:13, totalUnits_en:"3 unique categories", totalUnits_pt:"3 categorias distintas", cats:[{bucket:"network", name_en:"PS Ingress Tool Transfer", name_pt:"Transferência de ferramenta via PS", count:6},{bucket:"injection", name_en:"Native API from unsigned module", name_pt:"API nativa de módulo sem assinatura", count:6},{bucket:"network", name_en:"Network module from unbacked memory", name_pt:"Módulo de rede de memória não respaldada", count:1}], more:0},
+  {id:"3H", total:19, totalUnits_en:"8 unique categories, all behavioral", totalUnits_pt:"8 categorias distintas, todas comportamentais", cats:[{bucket:"injection", name_en:"Native API call", name_pt:"Chamada de API nativa", count:4},{bucket:"injection", name_en:"Remote memory write to trusted process", name_pt:"Escrita remota em processo confiável", count:4},{bucket:"network", name_en:"Network module, unbacked memory", name_pt:"Módulo de rede, memória não respaldada", count:2},{bucket:"injection", name_en:"PID spoofing", name_pt:"Falsificação de PID", count:2},{bucket:"injection", name_en:"Suspended process injection", name_pt:"Injeção em processo suspenso", count:2},{bucket:"process", name_en:"Privilege escalation (STARTUPINFO)", name_pt:"Escalonamento de privilégio (STARTUPINFO)", count:2},{bucket:"process", name_en:"Scheduled child process", name_pt:"Processo filho agendado", count:2},{bucket:"process", name_en:"Task creation", name_pt:"Criação de tarefa", count:1}], more:0},
+  {id:"3I", total:0, totalUnits_en:"0 categories — all eliminated", totalUnits_pt:"0 categorias — todas eliminadas", cats:[], more:0}
+];
+const CATDELTAS = [
+  {between:"3B→3C", delta:-237, note_en:"Dropped PowerShell for C — eliminated every AMSI/PS rule", note_pt:"Trocamos PowerShell por C — eliminamos toda regra de AMSI/PS"},
+  {between:"3C→3F", delta:-20, note_en:"Dropped Donut & public tooling — eliminated signature + provenance rules", note_pt:"Abandonamos Donut e ferramentas públicas — eliminamos regras de assinatura e proveniência"},
+  {between:"3F→3H", delta:6, note_en:"Killed SIEM rules, but new injection trick triggered new XDR rules", note_pt:"Eliminamos regras de SIEM, mas o novo truque de injeção disparou novas regras de XDR"},
+  {between:"3H→3I", delta:-19, note_en:"DLL sideloading eliminated all cross-process operations — every alert gone", note_pt:"DLL sideloading eliminou todas as operações entre processos — todos os alertas eliminados"}
+];
+
+let lang = "pt";
+try{ const saved = localStorage.getItem("aie_lang"); if(saved) lang = saved; }catch(e){}
+function t(obj, field){ return obj[field+"_"+lang] ?? obj[field]; }
+function setLang(l){ lang = l; document.getElementById("btn-en").classList.toggle("active", l==="en"); document.getElementById("btn-pt").classList.toggle("active", l==="pt"); document.documentElement.lang = l; try{ localStorage.setItem("aie_lang", l); }catch(e){} renderAll(); }
+function applyStatic(){ document.querySelectorAll("[data-i18n]").forEach(el=>{ const key = el.getAttribute("data-i18n"); if(UI[lang][key] !== undefined) el.textContent = UI[lang][key]; }); document.title = UI[lang].title; }
+function renderGlossary(){ document.getElementById("glossary-grid").innerHTML = GLOSS.map(g=>`<div class="gcard"><div class="term">${lang==="en"?g.term_en:g.term_pt}</div><p>${lang==="en"?g.en:g.pt}</p></div>`).join(""); }
+function nodeHTML(node){ if(node.type==="outcome") return `<div class="chain-arrow-wrap"><div class="chain-outcome outcome-${node.result}">${lang==="en"?node.en:node.pt}<div class="sub">${lang==="en"?node.sub_en:node.sub_pt}</div></div></div>`; if(node.type==="action") return `<div class="chain-arrow">${lang==="en"?node.en:node.pt}</div>`; const cls = node.type==="target" ? "target" : "tool"; return `<div class="chain-node ${cls}">${lang==="en"?node.en:node.pt}${node.sub_en ? `<div class="sub">${lang==="en"?node.sub_en:node.sub_pt}</div>` : ""}</div>`; }
+function renderChains(){ document.getElementById("chain-scroll").innerHTML = ITER.map(it=>`<div class="chain-col ${it.status==="ESTIMATED"||it.status==="NOT_TESTED"?"pending":""}"><div class="chain-head"><div class="part">${it.id}</div><div class="codename">${t(it,"codename")}</div></div>${it.chain.map(nodeHTML).join("")}</div>`).join(""); }
+function statusColor(status){ if(status==="PASSED") return "green"; if(status==="ESTIMATED"||status==="NOT_TESTED") return "gray"; return "red"; }
+
+let chartInstance = null;
+function renderChart(){
+  const ctx = document.getElementById("alertChart").getContext("2d");
+  const labels = ITER.map(it=>it.id);
+  const values = ITER.map(it=> it.elastic==null ? 0 : it.elastic);
+  const colors = ITER.map(it=>{ const c = statusColor(it.status); return c==="green" ? "#00c853" : c==="red" ? "#ff4444" : "rgba(150,150,150,.55)"; });
+  const borderDash = ITER.map(it=> it.isEstimate || it.elastic==null ? [6,4] : []);
+  if(chartInstance) chartInstance.destroy();
+  const specialLabelPlugin = { id:"specialLabel", afterDatasetsDraw(chart){ const {ctx, scales:{x,y}} = chart; chart.data.datasets[0].data.forEach((val,i)=>{ const it = ITER[i]; if(it.elastic==null || it.elastic===0){ const xPos = x.getPixelForTick(i); const yPos = y.getPixelForValue(0) - 10; ctx.save(); ctx.font = "700 10.5px ui-monospace, monospace"; ctx.fillStyle = statusColor(it.status)==="green" ? "#5ee893" : "#ff8080"; ctx.textAlign = "center"; const label = it.elastic===0 ? "0 ✓" : (UI[lang].statusLabels[it.status] || ""); ctx.fillText(label, xPos, yPos); ctx.restore(); } }); } };
+  chartInstance = new Chart(ctx, { type:"bar", data:{ labels, datasets:[{ label: UI[lang].chartAxis, data: values, backgroundColor: colors, borderColor: colors, borderWidth: 1.5, borderDash: borderDash, borderSkipped:false, borderRadius:4, maxBarThickness:52 }] }, options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{display:false}, tooltip:{ callbacks:{ label:(c)=>{ const it = ITER[c.dataIndex]; if(it.elastic==null) return UI[lang].statusLabels[it.status]; return `${UI[lang].chartAxis}: ${it.elastic}`; } } } }, scales:{ x:{ ticks:{color:"#c9d1d9", font:{family:"ui-monospace, monospace", weight:"700"}}, grid:{color:"#30363d"} }, y:{ beginAtZero:true, ticks:{color:"#8b949e"}, grid:{color:"#21262d"} } } }, plugins:[specialLabelPlugin] });
+}
+
+function renderStatusStrip(){ document.getElementById("status-strip").innerHTML = ITER.map(it=>{ const c = statusColor(it.status); return `<div class="status-chip"><span class="dot dot-${c}"></span>${it.id} · ${UI[lang].statusLabels[it.status]}</div>`; }).join(""); }
+
+function renderCategories(){
+  const wrap = document.getElementById("cat-scroll"); let html = "";
+  CATCOLS.forEach((col,idx)=>{ html += `<div class="cat-col"><h3>${col.id}</h3><div class="total">${col.total} ${lang==="en"?"alerts":"alertas"} · ${lang==="en"?col.totalUnits_en:col.totalUnits_pt}</div><div class="chip-list">${col.cats.map(c=>{ const b = BUCKET[c.bucket]; const name = lang==="en"?c.name_en:c.name_pt; return `<span class="chip" style="border-color:${b.color}55;"><span class="ct" style="background:${b.color}"></span>${name}${c.count!=null?` · ${c.count}`:""}</span>`; }).join("")}${col.more>0?`<span class="chip" style="color:var(--text-dim)">${UI[lang].moreChip.replace("{n}",col.more)}</span>`:""}</div></div>`; if(idx < CATCOLS.length-1){ const d = CATDELTAS[idx]; const cls = d.delta<0?"down":"up"; html += `<div class="cat-arrow">${d.between}<div class="delta ${cls}">${d.delta>0?"+":""}${d.delta}</div></div>`; } });
+  wrap.innerHTML = html;
+  document.getElementById("cat-legend").innerHTML = Object.values(BUCKET).map(b=>`<span><span class="ct" style="background:${b.color}"></span>${lang==="en"?b.en:b.pt}</span>`).join("");
+}
+
+function renderCards(){
+  const wrap = document.getElementById("card-scroll");
+  wrap.innerHTML = ITER.map(it=>{ const c = statusColor(it.status); const badgeClass = c==="green"?"badge-green":c==="red"?"badge-red":"badge-gray"; let alertHTML; if(it.elastic==null){ alertHTML = `<div class="alertnum ${c}">${UI[lang].statusLabels[it.status]}</div>`; } else { alertHTML = `<div class="alertnum ${c}">${it.elastic}</div><div class="alertlabel">${lang==="en"?"ELASTIC ALERTS":"ALERTAS ELASTIC"}${it.isEstimate?` (${UI[lang].statusLabels.ESTIMATED})`:""}</div>`; } let splitHTML = ""; if(it.siem!=null && it.xdr!=null && (it.siem+it.xdr)>0){ const tot = it.siem+it.xdr; const siemPct = Math.round(it.siem/tot*100); splitHTML = `<div class="splitbar"><div class="siem" style="width:${siemPct}%"></div><div class="xdr" style="width:${100-siemPct}%"></div></div><div class="splitlabel"><span>${UI[lang].siem} ${it.siem}</span><span>${UI[lang].xdr} ${it.xdr}</span></div>`; } return `<div class="itcard"><div class="top"><div><div class="part">${it.id}</div><div class="codename">${t(it,"codename")}</div></div><span class="badge ${badgeClass}">${UI[lang].statusLabels[it.status]}</span></div><div class="technique">${t(it,"technique")}</div><div>${alertHTML}${splitHTML}</div><div class="layman">${t(it,"layman")}</div><div class="whatchanged"><b>${UI[lang].whatchangedLabel}</b> ${t(it,"whatchanged")}</div></div>`; }).join("");
+}
+
+function renderDeepDive(){
+  const L = UI[lang]; const wrap = document.getElementById("dive-content"); let html = "";
+  html += '<div class="dive-shift"><div class="dive-box before"><h3>'+L.dive_shift_before+'</h3><p>'+L.dive_shift_before_desc+'</p></div><div class="dive-arrow-mid">→</div><div class="dive-box after"><h3>'+L.dive_shift_after+'</h3><p>'+L.dive_shift_after_desc+'</p></div></div>';
+  html += '<div class="dive-callout"><h3>'+L.dive_how_title+'</h3></div><div class="dive-steps">';
+  L.dive_how_steps.forEach(function(step,i){ html += '<div class="dive-step"><div class="step-num">0'+(i+1)+'</div><p>'+step+'</p></div>'; });
+  html += '</div>';
+  html += '<div class="dive-callout"><h3>'+L.dive_elim_title+'</h3><p>'+L.dive_elim_subtitle+'</p></div><div style="overflow-x:auto"><table class="dive-table"><thead><tr>';
+  L.dive_elim_headers.forEach(function(h){ html += '<th>'+h+'</th>'; });
+  html += '</tr></thead><tbody>';
+  L.dive_elim_rows.forEach(function(row){ var cls3h = row[1]==="1"?"same":"count"; var cls3i = row[2]==="0"?"zero":"same"; html += '<tr><td>'+row[0]+'</td><td class="'+cls3h+'">'+row[1]+'</td><td class="'+cls3i+'">'+row[2]+'</td><td>'+row[3]+'</td></tr>'; });
+  html += '</tbody></table></div>';
+  html += '<div class="dive-callout"><h3>'+L.dive_proxy_title+'</h3><p>'+L.dive_proxy_desc+'</p></div>';
+  html += '<div class="dive-callout evasion"><h3>'+L.dive_evasion_title+'</h3><p>'+L.dive_evasion_desc+'</p></div>';
+  html += '<div class="dive-callout plugx"><h3>'+L.dive_plugx_title+'</h3><p>'+L.dive_plugx_desc+'</p></div>';
+  wrap.innerHTML = html;
+}
+
+function renderAll(){ applyStatic(); renderGlossary(); renderChains(); renderChart(); renderStatusStrip(); renderCategories(); renderCards(); renderDeepDive(); }
+document.getElementById("btn-"+lang).classList.add("active");
+document.getElementById("btn-"+(lang==="en"?"pt":"en")).classList.remove("active");
+renderAll();
+</script>
+</body>
+</html>
